@@ -44,3 +44,14 @@ During North India's severe winter smog, outdoor AQI frequently crosses **400+ (
                                 │
                                 ▼
 [Quantified Action Cards + XAI Formula Drawer + Bilingual RWA Alert]
+
+##🚀 How to Run Locally
+# 1. Clone the repository
+git clone [https://github.com/](https://github.com/)<your-username>/vayumitra-ai.git
+cd vayumitra-ai
+
+# 2. Install dependencies
+npm install
+
+# 3. Start the dev server
+npm run dev
