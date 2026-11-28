@@ -44,6 +44,7 @@ During North India's severe winter smog, outdoor AQI frequently crosses **400+ (
                                 │
                                 ▼
 [Quantified Action Cards + XAI Formula Drawer + Bilingual RWA Alert]
+```
 
 ##🚀 How to Run Locally
 # 1. Clone the repository
