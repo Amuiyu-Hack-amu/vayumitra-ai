@@ -10,7 +10,6 @@ import {
   Users,
   MapPin,
   ThermometerSun,
-  AlertTriangle,
   CheckCircle2,
   Send,
   Sliders,
@@ -361,6 +360,9 @@ const QUICK_PROMPTS = [
   'What low-cost ₹500 indoor air hacks work best without an expensive purifier?'
 ];
 
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB strict client-side guard
+
 // --- HELPER: SEVERITY STYLING BASED ON AQI ---
 function getAqiTheme(aqi) {
   if (aqi <= 120) {
@@ -493,7 +495,7 @@ function generateLocalFallbackPlan(city, profile, customQuestion) {
 
 export default function App() {
   // --- CORE NAVIGATION & CONFIGURATION STATE ---
-  const [activeTab, setActiveTab] = useState('advisor'); // 'advisor' | 'scanner' | 'rwa' | 'timeline'
+  const [activeTab, setActiveTab] = useState('advisor');
   const [selectedCityId, setSelectedCityId] = useState('delhi');
   const [customAqi, setCustomAqi] = useState(280);
   const [selectedProfileId, setSelectedProfileId] = useState('kids_elderly');
@@ -509,13 +511,14 @@ export default function App() {
   const [selectedSampleId, setSelectedSampleId] = useState('balcony_slider');
   const [uploadedImageUrl, setUploadedImageUrl] = useState(null);
   const [uploadedRoomLabel, setUploadedRoomLabel] = useState('');
+  const [uploadError, setUploadError] = useState('');
   const [activeHotspotId, setActiveHotspotId] = useState('h1');
   const [isScanningRoom, setIsScanningRoom] = useState(false);
   const fileInputRef = useRef(null);
 
   // --- RWA WHATSAPP NOTICE GENERATOR STATE ---
   const [rwaSocietyName, setRwaSocietyName] = useState('Greenwood Residency RWA');
-  const [rwaLanguage, setRwaLanguage] = useState('bilingual'); // 'english' | 'hindi' | 'bilingual'
+  const [rwaLanguage, setRwaLanguage] = useState('bilingual');
   const [selectedRwaTriggers, setSelectedRwaTriggers] = useState([
     'leaf_burn',
     'dg_set',
@@ -560,7 +563,6 @@ export default function App() {
 
   const theme = useMemo(() => getAqiTheme(activeCity.aqi), [activeCity.aqi]);
 
-  // Sync default AI plan on city/profile change
   useEffect(() => {
     setAiResponse(generateLocalFallbackPlan(activeCity, activeProfile, ''));
     setApiNotice('');
@@ -607,18 +609,38 @@ export default function App() {
     [currentRoomScan, activeHotspotId]
   );
 
+  // --- SECURE FILE UPLOAD HANDLER (MIME & SIZE VALIDATED) ---
   const handleRoomImageUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setUploadError('');
+
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+      setUploadError('Invalid file format. Please upload a JPEG, PNG, or WebP image.');
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setUploadError('Image exceeds 5 MB limit. Please select a smaller room photo.');
+      e.target.value = '';
+      return;
+    }
+
     setIsScanningRoom(true);
     const reader = new FileReader();
     reader.onload = () => {
+      const sanitizedLabel = file.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9 _-]/g, '');
       setTimeout(() => {
         setUploadedImageUrl(reader.result);
-        setUploadedRoomLabel(file.name.replace(/\.[^/.]+$/, ''));
+        setUploadedRoomLabel(sanitizedLabel || 'Room Scan');
         setActiveHotspotId('u1');
         setIsScanningRoom(false);
       }, 650);
+    };
+    reader.onerror = () => {
+      setUploadError('Unable to read image file locally. Please try another photo.');
+      setIsScanningRoom(false);
     };
     reader.readAsDataURL(file);
   };
@@ -673,6 +695,7 @@ export default function App() {
 
   // --- RWA WHATSAPP MESSAGE GENERATOR ---
   const generatedRwaNotice = useMemo(() => {
+    const safeSocietyName = rwaSocietyName.trim() || 'Resident Welfare Association';
     const hasLeaf = selectedRwaTriggers.includes('leaf_burn');
     const hasDg = selectedRwaTriggers.includes('dg_set');
     const hasDust = selectedRwaTriggers.includes('construction_dust');
@@ -688,7 +711,7 @@ export default function App() {
         hasMasks && '😷 *Staff Protection:* Collect free N95 masks for security guards & domestic helpers at Gate-1.'
       ].filter(Boolean);
 
-      return `🚨 *CLEAN AIR & SMOG ADVISORY — ${rwaSocietyName.toUpperCase()}* 🚨\n📍 *Location:* ${activeCity.name}\n📊 *Live AQI:* ${activeCity.aqi} (${activeCity.grapStage})\n\nDear Residents,\nDue to severe winter thermal inversion, outdoor PM2.5 has reached *${activeCity.pm25} µg/m³*. Please follow these immediate community measures:\n\n${bullets.join('\n')}\n\n🪟 *Safe Ventilation Window:* Open windows ONLY for 15 mins between *${activeCity.dispersionWindow}*.\n\nTogether for cleaner air! 🌱\n— *VayuMitra AI × ${rwaSocietyName}*`;
+      return `🚨 *CLEAN AIR & SMOG ADVISORY — ${safeSocietyName.toUpperCase()}* 🚨\n📍 *Location:* ${activeCity.name}\n📊 *Live AQI:* ${activeCity.aqi} (${activeCity.grapStage})\n\nDear Residents,\nDue to severe winter thermal inversion, outdoor PM2.5 has reached *${activeCity.pm25} µg/m³*. Please follow these immediate community measures:\n\n${bullets.join('\n')}\n\n🪟 *Safe Ventilation Window:* Open windows ONLY for 15 mins between *${activeCity.dispersionWindow}*.\n\nTogether for cleaner air! 🌱\n— *VayuMitra AI × ${safeSocietyName}*`;
     }
 
     if (rwaLanguage === 'hindi') {
@@ -700,10 +723,9 @@ export default function App() {
         hasMasks && '😷 *स्टाफ सुरक्षा:* सभी गार्ड्स व घरेलू सहायकों के लिए गेट-1 पर निःशुल्क N95 मास्क उपलब्ध हैं।'
       ].filter(Boolean);
 
-      return `🚨 *वायु प्रदूषण एवं स्मॉग अलर्ट — ${rwaSocietyName}* 🚨\n📍 *क्षेत्र:* ${activeCity.name}\n📊 *वर्तमान AQI:* ${activeCity.aqi} (${activeCity.grapStage})\n\nप्रिय निवासियों,\nशीतकालीन स्मॉग के कारण हवा में PM2.5 का स्तर *${activeCity.pm25} µg/m³* तक पहुँच गया है। परिवार व बच्चों के स्वास्थ्य हेतु कृपया इन नियमों का पालन करें:\n\n${bullets.join('\n')}\n\n🪟 *खिड़की खोलने का सुरक्षित समय:* केवल दोपहर *${activeCity.dispersionWindow}* के बीच 15 मिनट के लिए खिड़कियां खोलें।\n\nस्वच्छ हवा, स्वस्थ परिवार! 🌱\n— *VayuMitra AI × ${rwaSocietyName}*`;
+      return `🚨 *वायु प्रदूषण एवं स्मॉग अलर्ट — ${safeSocietyName}* 🚨\n📍 *क्षेत्र:* ${activeCity.name}\n📊 *वर्तमान AQI:* ${activeCity.aqi} (${activeCity.grapStage})\n\nप्रिय निवासियों,\nशीतकालीन स्मॉग के कारण हवा में PM2.5 का स्तर *${activeCity.pm25} µg/m³* तक पहुँच गया है। परिवार व बच्चों के स्वास्थ्य हेतु कृपया इन नियमों का पालन करें:\n\n${bullets.join('\n')}\n\n🪟 *खिड़की खोलने का सुरक्षित समय:* केवल दोपहर *${activeCity.dispersionWindow}* के बीच 15 मिनट के लिए खिड़कियां खोलें।\n\nस्वच्छ हवा, स्वस्थ परिवार! 🌱\n— *VayuMitra AI × ${safeSocietyName}*`;
     }
 
-    // Bilingual (Hindi + English)
     const bullets = [
       hasLeaf && '🚫 *Zero Leaf/Waste Burning:* सूखे पत्ते या कचरा जलाना सख्त मना है (Strict penalty under GRAP).',
       hasDg && '⚡ *DG Set Restriction:* डीजल जनरेटर केवल इमरजेंसी बैकअप तक सीमित रहेंगे।',
@@ -712,7 +734,7 @@ export default function App() {
       hasMasks && '😷 *N95 Masks for Staff:* गार्ड्स व हेल्पर्स के लिए गेट-1 से N95 मास्क अवश्य लें।'
     ].filter(Boolean);
 
-    return `🚨 *SMOG & CLEAN AIR ALERT | वायु प्रदूषण चेतावनी*\n🏢 *${rwaSocietyName}* (${activeCity.name})\n📊 *Live AQI:* ${activeCity.aqi} | *${activeCity.grapStage}*\n\nDear Residents / प्रिय निवासियों,\nAmbient PM2.5 is *${activeCity.pm25} µg/m³*. Please support our community clean-air action:\n\n${bullets.join('\n')}\n\n🪟 *Safe Ventilation / खिड़की खोलने का समय:* *${activeCity.dispersionWindow}* (15 mins only).\n\n— *VayuMitra AI × ${rwaSocietyName}* 🌱`;
+    return `🚨 *SMOG & CLEAN AIR ALERT | वायु प्रदूषण चेतावनी*\n🏢 *${safeSocietyName}* (${activeCity.name})\n📊 *Live AQI:* ${activeCity.aqi} | *${activeCity.grapStage}*\n\nDear Residents / प्रिय निवासियों,\nAmbient PM2.5 is *${activeCity.pm25} µg/m³*. Please support our community clean-air action:\n\n${bullets.join('\n')}\n\n🪟 *Safe Ventilation / खिड़की खोलने का समय:* *${activeCity.dispersionWindow}* (15 mins only).\n\n— *VayuMitra AI × ${safeSocietyName}* 🌱`;
   }, [rwaSocietyName, rwaLanguage, selectedRwaTriggers, activeCity]);
 
   const handleCopyRwaNotice = () => {
@@ -723,14 +745,14 @@ export default function App() {
 
   // --- GEMINI API CALL WITH EXPONENTIAL BACKOFF & STRUCTURED JSON ---
   const handleAskGemini = async (overridePrompt = null) => {
-    const queryText = (overridePrompt !== null ? overridePrompt : userQuery).trim();
+    const queryText = (overridePrompt !== null ? overridePrompt : userQuery).trim().slice(0, 500);
     if (overridePrompt !== null) {
       setUserQuery(overridePrompt);
     }
     setIsGenerating(true);
     setApiNotice('');
 
-    const apiKey = ''; // Automatically injected by runtime environment
+    const apiKey = import.meta.env.VITE_GEMINI_API_KEY || '';
     const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
 
     const systemPrompt = `You are VayuMitra AI, an expert urban atmospheric scientist, public health advisor, and sustainability coach helping families and communities navigate severe winter smog and urban air pollution in India.
@@ -811,36 +833,38 @@ Respond ONLY in valid JSON matching the requested schema.`;
     const maxRetries = 3;
     let success = false;
 
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
-      try {
-        const res = await fetch(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-
-        const data = await res.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (rawText) {
-          const parsed = JSON.parse(rawText);
-          const fallbackMeta = generateLocalFallbackPlan(activeCity, activeProfile, queryText).explainability;
-          setAiResponse({
-            ...parsed,
-            explainability: {
-              ...fallbackMeta,
-              modelUsed: 'gemini-3-flash-preview (Live Structured Inference)'
-            }
+    if (apiKey) {
+      for (let attempt = 0; attempt < maxRetries; attempt++) {
+        try {
+          const res = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
           });
-          success = true;
-          break;
-        }
-      } catch (err) {
-        if (attempt < maxRetries - 1) {
-          await new Promise((r) => setTimeout(r, Math.pow(2, attempt) * 1000));
+
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+
+          const data = await res.json();
+          const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (rawText) {
+            const parsed = JSON.parse(rawText);
+            const fallbackMeta = generateLocalFallbackPlan(activeCity, activeProfile, queryText).explainability;
+            setAiResponse({
+              ...parsed,
+              explainability: {
+                ...fallbackMeta,
+                modelUsed: 'gemini-3-flash-preview (Live Structured Inference)'
+              }
+            });
+            success = true;
+            break;
+          }
+        } catch {
+          if (attempt < maxRetries - 1) {
+            await new Promise((r) => setTimeout(r, Math.pow(2, attempt) * 1000));
+          }
         }
       }
     }
@@ -868,7 +892,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
         status: 'Thermal Inversion & Traffic Peak',
         tag: 'Keep Windows Sealed • HEPA High',
         color: 'text-rose-700 bg-rose-50 border-rose-200',
-        advice: `Cold ground air traps vehicular and biomass emissions near street level (AQI ~${aqiVal}). Avoid outdoor exercise; wear N95 outside.`
+        advice: `Cold ground air traps vehicular and biomass emissions near street level (AQI ~${aqiVal}). Avoid outdoor exercise; wear N95 outdoors.`
       };
     }
     return {
@@ -884,13 +908,24 @@ Respond ONLY in valid JSON matching the requested schema.`;
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 font-sans selection:bg-indigo-100">
+      {/* Skip Navigation Link for Screen Readers & Keyboard Users */}
+      <a
+        href="#main-workspace"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-indigo-600 focus:text-white focus:font-bold"
+      >
+        Skip to main VayuMitra AI workspace
+      </a>
+
       {/* --- TOP ATMOSPHERIC COMMAND HEADER --- */}
-      <header className={`bg-gradient-to-br ${theme.heroGradient} text-white transition-colors duration-500 shadow-xl`}>
+      <header
+        role="banner"
+        className={`bg-gradient-to-br ${theme.heroGradient} text-white transition-colors duration-500 shadow-xl`}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {/* Brand & GRAP Status Strip */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-white/15">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 shadow-inner">
+              <div className="p-2.5 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 shadow-inner" aria-hidden="true">
                 <Wind className="w-7 h-7 text-sky-300" />
               </div>
               <div>
@@ -911,11 +946,11 @@ Respond ONLY in valid JSON matching the requested schema.`;
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 border border-white/15 text-slate-200">
-                <ThermometerSun className="w-4 h-4 text-amber-300" />
+                <ThermometerSun className="w-4 h-4 text-amber-300" aria-hidden="true" />
                 {activeCity.temp} • RH {activeCity.humidity}
               </span>
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 font-medium">
-                <Layers className="w-4 h-4 text-emerald-300" />
+                <Layers className="w-4 h-4 text-emerald-300" aria-hidden="true" />
                 Ventilation Flush: {activeCity.dispersionWindow}
               </span>
             </div>
@@ -924,10 +959,14 @@ Respond ONLY in valid JSON matching the requested schema.`;
           {/* Location & Household Configurator Bar */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-5 items-end">
             <div className="lg:col-span-5">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5 flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-sky-300" /> City / Urban Micro-Environment
+              <label
+                htmlFor="city-environment-select"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5 flex items-center gap-1.5"
+              >
+                <MapPin className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" /> City / Urban Micro-Environment
               </label>
               <select
+                id="city-environment-select"
                 value={selectedCityId}
                 onChange={(e) => setSelectedCityId(e.target.value)}
                 className="w-full rounded-xl bg-white/10 border border-white/20 text-white px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-sky-400 backdrop-blur-md"
@@ -940,15 +979,17 @@ Respond ONLY in valid JSON matching the requested schema.`;
               </select>
               {selectedCityId === 'custom' && (
                 <div className="mt-2 flex items-center gap-3 bg-white/10 px-3 py-2 rounded-lg border border-white/15">
-                  <span className="text-xs text-slate-200 whitespace-nowrap font-semibold">
+                  <label htmlFor="custom-aqi-range" className="text-xs text-slate-200 whitespace-nowrap font-semibold">
                     Custom AQI: {customAqi}
-                  </span>
+                  </label>
                   <input
+                    id="custom-aqi-range"
                     type="range"
                     min="50"
                     max="500"
                     value={customAqi}
                     onChange={(e) => setCustomAqi(Number(e.target.value))}
+                    aria-label="Custom Urban AQI Slider"
                     className="w-full accent-sky-400 cursor-pointer"
                   />
                 </div>
@@ -956,10 +997,14 @@ Respond ONLY in valid JSON matching the requested schema.`;
             </div>
 
             <div className="lg:col-span-5">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5 flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-emerald-300" /> Household Lifestyle & Vulnerability
+              <label
+                htmlFor="household-profile-select"
+                className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1.5 flex items-center gap-1.5"
+              >
+                <Users className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" /> Household Lifestyle & Vulnerability
               </label>
               <select
+                id="household-profile-select"
                 value={selectedProfileId}
                 onChange={(e) => setSelectedProfileId(e.target.value)}
                 className="w-full rounded-xl bg-white/10 border border-white/20 text-white px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-400 backdrop-blur-md"
@@ -974,18 +1019,20 @@ Respond ONLY in valid JSON matching the requested schema.`;
 
             <div className="lg:col-span-2">
               <button
+                type="button"
                 onClick={() => handleAskGemini()}
                 disabled={isGenerating}
-                className="w-full py-2.5 px-4 rounded-xl bg-white text-slate-900 hover:bg-sky-50 font-bold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                aria-label="Sync personalized clean air plan"
+                className="w-full py-2.5 px-4 rounded-xl bg-white text-slate-900 hover:bg-sky-50 focus:outline-none focus:ring-2 focus:ring-sky-300 font-bold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
-                <RefreshCw className={`w-4 h-4 ${isGenerating ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-4 h-4 ${isGenerating ? 'animate-spin' : ''}`} aria-hidden="true" />
                 {isGenerating ? 'Syncing...' : 'Sync Plan'}
               </button>
             </div>
           </div>
 
           {/* Live Telemetry Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 mt-5">
+          <section aria-label="Live Regional Air Quality Telemetry" className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 mt-5">
             <div className="col-span-2 bg-white/10 backdrop-blur-md rounded-xl p-3.5 border border-white/15 flex items-center justify-between">
               <div>
                 <span className="text-xs uppercase tracking-wider text-slate-300 font-semibold">Live Regional AQI</span>
@@ -997,7 +1044,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
                 </div>
                 <p className="text-xs text-slate-300 mt-1 line-clamp-1">{activeCity.inversionStatus}</p>
               </div>
-              <ShieldAlert className="w-10 h-10 text-white/75 shrink-0" />
+              <ShieldAlert className="w-10 h-10 text-white/75 shrink-0" aria-hidden="true" />
             </div>
 
             <div className="bg-white/10 backdrop-blur-md rounded-xl p-3.5 border border-white/15">
@@ -1033,76 +1080,89 @@ Respond ONLY in valid JSON matching the requested schema.`;
               </div>
               <span className="text-[11px] text-slate-300 block mt-1">Incomplete burning marker</span>
             </div>
-          </div>
+          </section>
 
           {/* Primary Navigation Tabs */}
-          <div className="flex flex-wrap gap-2 mt-6 pt-4 border-t border-white/15">
+          <nav aria-label="VayuMitra AI Feature Modules" className="flex flex-wrap gap-2 mt-6 pt-4 border-t border-white/15">
             <button
+              type="button"
               onClick={() => setActiveTab('advisor')}
-              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${
+              aria-pressed={activeTab === 'advisor'}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition focus:outline-none focus:ring-2 focus:ring-sky-300 cursor-pointer ${
                 activeTab === 'advisor'
                   ? 'bg-white text-slate-900 shadow-md'
                   : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
-              <Sparkles className="w-4 h-4 text-indigo-500" />
+              <Sparkles className="w-4 h-4 text-indigo-500" aria-hidden="true" />
               1. AI Routine & Explainability
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab('scanner')}
-              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${
+              aria-pressed={activeTab === 'scanner'}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition focus:outline-none focus:ring-2 focus:ring-sky-300 cursor-pointer ${
                 activeTab === 'scanner'
                   ? 'bg-white text-slate-900 shadow-md'
                   : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
-              <Camera className="w-4 h-4 text-rose-500" />
+              <Camera className="w-4 h-4 text-rose-500" aria-hidden="true" />
               2. Multimodal Room Scanner
               <span className="px-1.5 py-0.5 text-[10px] rounded-md bg-rose-500 text-white font-extrabold">
                 VISION
               </span>
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab('rwa')}
-              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${
+              aria-pressed={activeTab === 'rwa'}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition focus:outline-none focus:ring-2 focus:ring-sky-300 cursor-pointer ${
                 activeTab === 'rwa'
                   ? 'bg-white text-slate-900 shadow-md'
                   : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
-              <MessageSquareShare className="w-4 h-4 text-emerald-600" />
+              <MessageSquareShare className="w-4 h-4 text-emerald-600" aria-hidden="true" />
               3. RWA WhatsApp Notice & Scale
             </button>
             <button
+              type="button"
               onClick={() => setActiveTab('timeline')}
-              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${
+              aria-pressed={activeTab === 'timeline'}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition focus:outline-none focus:ring-2 focus:ring-sky-300 cursor-pointer ${
                 activeTab === 'timeline'
                   ? 'bg-white text-slate-900 shadow-md'
                   : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
-              <Activity className="w-4 h-4 text-sky-500" />
+              <Activity className="w-4 h-4 text-sky-500" aria-hidden="true" />
               4. 24-Hr Smog & Ventilation Curve
             </button>
-          </div>
+          </nav>
         </div>
       </header>
 
       {/* --- MAIN WORKSPACE CONTENT --- */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <main
+        id="main-workspace"
+        role="main"
+        aria-label="VayuMitra AI Urban Air Quality Workspace"
+        className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8"
+      >
         {/* ================================================================= */}
         {/* TAB 1: GENAI PERSONALIZED ROUTINE + EXPLAINABLE AI DRAWER         */}
         {/* ================================================================= */}
         {activeTab === 'advisor' && (
           <>
-            <section className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <section aria-labelledby="advisor-heading" className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
               <div className="p-5 sm:p-6 border-b border-slate-100 bg-gradient-to-r from-indigo-50/70 via-white to-sky-50/70">
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                   <div>
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 text-xs font-semibold mb-2">
-                      <Sparkles className="w-3.5 h-3.5" /> Gemini-Powered Lifestyle & Exposure Engine
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" /> Gemini-Powered Lifestyle & Exposure Engine
                     </div>
-                    <h2 className="text-xl font-bold text-slate-900">
+                    <h2 id="advisor-heading" className="text-xl font-bold text-slate-900">
                       Personalized Clean-Air Routine & Home Action Plan
                     </h2>
                     <p className="text-sm text-slate-600 mt-0.5">
@@ -1112,22 +1172,29 @@ Respond ONLY in valid JSON matching the requested schema.`;
 
                   {/* Explainable AI Drawer Toggle Button */}
                   <button
+                    type="button"
                     onClick={() => setShowExplainability((prev) => !prev)}
-                    className={`self-start md:self-auto px-4 py-2.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 cursor-pointer ${
+                    aria-expanded={showExplainability}
+                    className={`self-start md:self-auto px-4 py-2.5 rounded-xl text-xs font-bold border transition focus:outline-none focus:ring-2 focus:ring-indigo-500 flex items-center gap-2 cursor-pointer ${
                       showExplainability
                         ? 'bg-slate-900 text-sky-300 border-slate-900 shadow-sm'
                         : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
                     }`}
                   >
-                    <Code2 className="w-4 h-4" />
+                    <Code2 className="w-4 h-4" aria-hidden="true" />
                     {showExplainability ? 'Hide AI Reasoning & Prompt Pipeline' : 'How Gemini Calculated This (XAI)'}
                   </button>
                 </div>
 
                 {/* Prompt Input Box */}
                 <div className="mt-4 flex flex-col sm:flex-row gap-2.5">
+                  <label htmlFor="gemini-query-input" className="sr-only">
+                    Ask a custom question about daily routines, ventilation, or indoor air hacks
+                  </label>
                   <input
+                    id="gemini-query-input"
                     type="text"
+                    maxLength={500}
                     value={userQuery}
                     onChange={(e) => setUserQuery(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleAskGemini()}
@@ -1135,23 +1202,25 @@ Respond ONLY in valid JSON matching the requested schema.`;
                     className="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white shadow-2xs"
                   />
                   <button
+                    type="button"
                     onClick={() => handleAskGemini()}
                     disabled={isGenerating}
-                    className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shrink-0"
+                    className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-sm transition focus:outline-none focus:ring-2 focus:ring-indigo-500 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shrink-0"
                   >
-                    <Send className="w-4 h-4" />
+                    <Send className="w-4 h-4" aria-hidden="true" />
                     {isGenerating ? 'Analyzing...' : 'Ask VayuMitra AI'}
                   </button>
                 </div>
 
                 {/* Quick Scenario Chips */}
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Quick scenario prompts">
                   {QUICK_PROMPTS.map((prompt, idx) => (
                     <button
+                      type="button"
                       key={idx}
                       onClick={() => handleAskGemini(prompt)}
                       disabled={isGenerating}
-                      className="text-left text-xs px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 transition cursor-pointer"
+                      className="text-left text-xs px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-200 transition focus:outline-none focus:ring-2 focus:ring-indigo-400 cursor-pointer"
                     >
                       {prompt}
                     </button>
@@ -1159,8 +1228,8 @@ Respond ONLY in valid JSON matching the requested schema.`;
                 </div>
 
                 {apiNotice && (
-                  <div className="mt-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg flex items-center gap-2">
-                    <Info className="w-4 h-4 shrink-0 text-amber-600" />
+                  <div role="status" className="mt-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg flex items-center gap-2">
+                    <Info className="w-4 h-4 shrink-0 text-amber-600" aria-hidden="true" />
                     <span>{apiNotice}</span>
                   </div>
                 )}
@@ -1171,7 +1240,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
                 <div className="bg-slate-950 text-slate-200 p-5 sm:p-6 border-b border-slate-800 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                     <div className="flex items-center gap-2">
-                      <Terminal className="w-4 h-4 text-emerald-400" />
+                      <Terminal className="w-4 h-4 text-emerald-400" aria-hidden="true" />
                       <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
                         Explainable AI (XAI) • Prompt & Emission Math Transparency
                       </span>
@@ -1182,34 +1251,32 @@ Respond ONLY in valid JSON matching the requested schema.`;
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-                    {/* Left: Injected Context Parameters */}
                     <div className="bg-slate-900/90 rounded-xl p-4 border border-slate-800">
                       <div className="font-bold text-sky-300 mb-2 flex items-center gap-1.5">
-                        <Cpu className="w-3.5 h-3.5" /> 1. Structured System Prompt Context Injected
+                        <Cpu className="w-3.5 h-3.5" aria-hidden="true" /> 1. Structured System Prompt Context Injected
                       </div>
                       <ul className="space-y-1.5 font-mono text-[11px] text-slate-300">
                         <li>
-                          <span className="text-slate-500">location:</span> "{aiResponse.explainability.injectedContext.location}"
+                          <span className="text-slate-400">location:</span> &quot;{aiResponse.explainability.injectedContext.location}&quot;
                         </li>
                         <li>
-                          <span className="text-slate-500">aqi_grap_stage:</span> "{aiResponse.explainability.injectedContext.aqiAndGrap}"
+                          <span className="text-slate-400">aqi_grap_stage:</span> &quot;{aiResponse.explainability.injectedContext.aqiAndGrap}&quot;
                         </li>
                         <li>
-                          <span className="text-slate-500">ambient_pm25:</span> "{aiResponse.explainability.injectedContext.ambientPm25}"
+                          <span className="text-slate-400">ambient_pm25:</span> &quot;{aiResponse.explainability.injectedContext.ambientPm25}&quot;
                         </li>
                         <li>
-                          <span className="text-slate-500">solar_dispersion_window:</span> "{aiResponse.explainability.injectedContext.dispersionWindow}"
+                          <span className="text-slate-400">solar_dispersion_window:</span> &quot;{aiResponse.explainability.injectedContext.dispersionWindow}&quot;
                         </li>
                         <li>
-                          <span className="text-slate-500">household_profile:</span> "{aiResponse.explainability.injectedContext.householdVulnerability}"
+                          <span className="text-slate-400">household_profile:</span> &quot;{aiResponse.explainability.injectedContext.householdVulnerability}&quot;
                         </li>
                       </ul>
                     </div>
 
-                    {/* Right: Scientific Formulas & CPCB/WHO Grounding */}
                     <div className="bg-slate-900/90 rounded-xl p-4 border border-slate-800">
                       <div className="font-bold text-amber-300 mb-2 flex items-center gap-1.5">
-                        <FileText className="w-3.5 h-3.5" /> 2. Verified Exposure & Carbon Formulas Applied
+                        <FileText className="w-3.5 h-3.5" aria-hidden="true" /> 2. Verified Exposure & Carbon Formulas Applied
                       </div>
                       <ul className="space-y-1.5 text-[11px] text-slate-300 list-disc pl-4">
                         {aiResponse.explainability.formulasApplied.map((f, idx) => (
@@ -1224,7 +1291,6 @@ Respond ONLY in valid JSON matching the requested schema.`;
               {/* Generated Structured Response Cards */}
               {aiResponse && (
                 <div className="p-5 sm:p-6 space-y-6">
-                  {/* Executive Summary & Quantified Impact Banner */}
                   <div className="rounded-xl bg-slate-900 text-white p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                     <div className="space-y-1 max-w-2xl">
                       <span className="text-xs font-semibold uppercase tracking-wider text-sky-400">
@@ -1233,10 +1299,9 @@ Respond ONLY in valid JSON matching the requested schema.`;
                       <p className="text-sm sm:text-base font-medium leading-relaxed text-slate-100">
                         {aiResponse.summary}
                       </p>
-                      <p className="text-xs text-slate-400 pt-1">{aiResponse.quantifiedImpact?.healthNote}</p>
+                      <p className="text-xs text-slate-300 pt-1">{aiResponse.quantifiedImpact?.healthNote}</p>
                     </div>
 
-                    {/* Quantified Impact Pills */}
                     <div className="grid grid-cols-3 gap-2.5 shrink-0">
                       <div className="bg-white/10 rounded-xl p-3 text-center border border-white/10">
                         <div className="text-lg sm:text-xl font-extrabold text-emerald-400">
@@ -1263,10 +1328,9 @@ Respond ONLY in valid JSON matching the requested schema.`;
 
                   {/* Three Pillars Grid */}
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                    {/* Pillar 1: Low-Emission Daily Routines */}
                     <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex flex-col">
                       <div className="flex items-center gap-2 text-indigo-700 font-bold text-sm mb-3">
-                        <Clock className="w-4 h-4" />
+                        <Clock className="w-4 h-4" aria-hidden="true" />
                         <h3>Low-Emission Daily Routine</h3>
                       </div>
                       <div className="space-y-3 flex-1">
@@ -1275,7 +1339,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
                             <div className="text-xs font-bold text-indigo-600 mb-1">{item.timeWindow}</div>
                             <p className="text-xs sm:text-sm text-slate-800 font-medium">{item.action}</p>
                             <div className="mt-2 pt-2 border-t border-slate-100 text-[11px] text-emerald-700 font-medium flex items-start gap-1.5">
-                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                               <span>Impact: {item.impact}</span>
                             </div>
                           </div>
@@ -1283,10 +1347,9 @@ Respond ONLY in valid JSON matching the requested schema.`;
                       </div>
                     </div>
 
-                    {/* Pillar 2: Indoor Air Quality (IAQ) Hacks */}
                     <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex flex-col">
                       <div className="flex items-center gap-2 text-sky-700 font-bold text-sm mb-3">
-                        <Home className="w-4 h-4" />
+                        <Home className="w-4 h-4" aria-hidden="true" />
                         <h3>Indoor Air Quality (IAQ) Hacks</h3>
                       </div>
                       <div className="space-y-3 flex-1">
@@ -1295,7 +1358,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
                             <div className="text-xs sm:text-sm font-bold text-slate-900 mb-1">{hack.title}</div>
                             <p className="text-xs text-slate-600 leading-relaxed">{hack.detail}</p>
                             <div className="mt-2 pt-2 border-t border-slate-100 text-[11px] text-sky-700 font-medium flex items-start gap-1.5">
-                              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                               <span>Direct Effect: {hack.impact}</span>
                             </div>
                           </div>
@@ -1303,17 +1366,16 @@ Respond ONLY in valid JSON matching the requested schema.`;
                       </div>
                     </div>
 
-                    {/* Pillar 3: Sustainable Alternatives */}
                     <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex flex-col">
                       <div className="flex items-center gap-2 text-emerald-700 font-bold text-sm mb-3">
-                        <Leaf className="w-4 h-4" />
+                        <Leaf className="w-4 h-4" aria-hidden="true" />
                         <h3>Sustainable Lifestyle Swaps</h3>
                       </div>
                       <div className="space-y-3 flex-1">
                         {aiResponse.sustainableAlternatives?.map((alt, i) => (
                           <div key={i} className="bg-white p-3.5 rounded-lg border border-slate-200/80 shadow-2xs">
                             <div className="text-xs sm:text-sm font-bold text-emerald-800 mb-1 flex items-center gap-1.5">
-                              <ChevronRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <ChevronRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
                               {alt.swap}
                             </div>
                             <p className="text-xs text-slate-600 leading-relaxed pl-5">{alt.benefit}</p>
@@ -1327,26 +1389,35 @@ Respond ONLY in valid JSON matching the requested schema.`;
             </section>
 
             {/* INTERACTIVE CHOICE IMPACT SIMULATOR */}
-            <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <section aria-labelledby="simulator-heading" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div className="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full mb-1.5">
-                  <Sliders className="w-3.5 h-3.5" /> Interactive Choice Impact Simulator
+                  <Sliders className="w-3.5 h-3.5" aria-hidden="true" /> Interactive Choice Impact Simulator
                 </div>
-                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                <h2 id="simulator-heading" className="text-lg sm:text-xl font-bold text-slate-900">
                   Toggle Daily Habits & See Quantified Exposure Drop
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-500">
+                <p className="text-xs sm:text-sm text-slate-600">
                   Select interventions below to model your household&apos;s inhaled PM2.5 reduction and carbon savings.
                 </p>
 
-                <div className="space-y-3 mt-4">
+                <div className="space-y-3 mt-4" role="group" aria-label="Daily clean-air habit interventions">
                   {SIMULATOR_ACTIONS.map((action) => {
                     const isChecked = activeSimActions.includes(action.id);
                     return (
                       <div
                         key={action.id}
+                        role="checkbox"
+                        aria-checked={isChecked}
+                        tabIndex={0}
                         onClick={() => toggleSimAction(action.id)}
-                        className={`p-4 rounded-xl border transition cursor-pointer select-none ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            toggleSimAction(action.id);
+                          }
+                        }}
+                        className={`p-4 rounded-xl border transition focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer select-none ${
                           isChecked
                             ? 'bg-emerald-50/70 border-emerald-400 shadow-2xs'
                             : 'bg-white border-slate-200 hover:border-slate-300'
@@ -1355,6 +1426,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-start gap-3">
                             <div
+                              aria-hidden="true"
                               className={`mt-0.5 w-5 h-5 rounded-md flex items-center justify-center border transition shrink-0 ${
                                 isChecked
                                   ? 'bg-emerald-600 border-emerald-600 text-white'
@@ -1395,10 +1467,10 @@ Respond ONLY in valid JSON matching the requested schema.`;
               <div className="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 flex flex-col justify-between">
                 <div>
                   <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <HeartPulse className="w-5 h-5 text-rose-600" />
+                    <HeartPulse className="w-5 h-5 text-rose-600" aria-hidden="true" />
                     Your Family&apos;s Daily Air Exposure Score
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-600 mt-0.5">
                     Comparing unmitigated indoor exposure vs. your selected routine
                   </p>
 
@@ -1408,7 +1480,14 @@ Respond ONLY in valid JSON matching the requested schema.`;
                         <span className="text-slate-600">Unmitigated Indoor PM2.5</span>
                         <span className="text-rose-600 font-bold">{simulationStats.baselineIndoorPm25} µg/m³</span>
                       </div>
-                      <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        role="progressbar"
+                        aria-label="Unmitigated Indoor PM2.5 Level"
+                        aria-valuenow={simulationStats.baselineIndoorPm25}
+                        aria-valuemin={0}
+                        aria-valuemax={260}
+                        className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden"
+                      >
                         <div
                           className="h-full bg-rose-500 rounded-full transition-all duration-500"
                           style={{ width: `${Math.min(100, (simulationStats.baselineIndoorPm25 / 260) * 100)}%` }}
@@ -1423,7 +1502,14 @@ Respond ONLY in valid JSON matching the requested schema.`;
                           {simulationStats.mitigatedIndoorPm25} µg/m³ (-{simulationStats.totalReductionPct}%)
                         </span>
                       </div>
-                      <div className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        role="progressbar"
+                        aria-label="Protected Indoor PM2.5 Level"
+                        aria-valuenow={simulationStats.mitigatedIndoorPm25}
+                        aria-valuemin={0}
+                        aria-valuemax={260}
+                        className="w-full h-3.5 bg-slate-100 rounded-full overflow-hidden"
+                      >
                         <div
                           className="h-full bg-emerald-500 rounded-full transition-all duration-500"
                           style={{ width: `${Math.min(100, (simulationStats.mitigatedIndoorPm25 / 260) * 100)}%` }}
@@ -1435,25 +1521,25 @@ Respond ONLY in valid JSON matching the requested schema.`;
 
                 <div className="grid grid-cols-3 gap-2.5 mt-6 pt-5 border-t border-slate-100">
                   <div className="bg-slate-50 p-3 rounded-xl text-center">
-                    <CigaretteOff className="w-4 h-4 text-amber-600 mx-auto mb-1" />
+                    <CigaretteOff className="w-4 h-4 text-amber-600 mx-auto mb-1" aria-hidden="true" />
                     <div className="text-base font-extrabold text-slate-900">
                       {simulationStats.cigarettesAvoidedDaily}
                     </div>
-                    <div className="text-[11px] text-slate-500">Cigs/Day Avoided</div>
+                    <div className="text-[11px] text-slate-600">Cigs/Day Avoided</div>
                   </div>
                   <div className="bg-slate-50 p-3 rounded-xl text-center">
-                    <Leaf className="w-4 h-4 text-emerald-600 mx-auto mb-1" />
+                    <Leaf className="w-4 h-4 text-emerald-600 mx-auto mb-1" aria-hidden="true" />
                     <div className="text-base font-extrabold text-slate-900">
                       {simulationStats.monthlyCo2SavedKg} kg
                     </div>
-                    <div className="text-[11px] text-slate-500">CO₂ Saved / Mo</div>
+                    <div className="text-[11px] text-slate-600">CO₂ Saved / Mo</div>
                   </div>
                   <div className="bg-slate-50 p-3 rounded-xl text-center">
-                    <Droplets className="w-4 h-4 text-sky-600 mx-auto mb-1" />
+                    <Droplets className="w-4 h-4 text-sky-600 mx-auto mb-1" aria-hidden="true" />
                     <div className="text-base font-extrabold text-slate-900">
                       {simulationStats.monthlyPm25SavedGrams} g
                     </div>
-                    <div className="text-[11px] text-slate-500">Soot Prevented</div>
+                    <div className="text-[11px] text-slate-600">Soot Prevented</div>
                   </div>
                 </div>
               </div>
@@ -1465,13 +1551,13 @@ Respond ONLY in valid JSON matching the requested schema.`;
         {/* TAB 2: MULTIMODAL "SMOG & ROOM LEAKAGE SCANNER" (GEMINI VISION)     */}
         {/* ================================================================= */}
         {activeTab === 'scanner' && (
-          <section className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+          <section aria-labelledby="scanner-heading" className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="p-5 sm:p-6 border-b border-slate-100 bg-gradient-to-r from-rose-50/70 via-white to-amber-50/70 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div>
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 text-xs font-bold mb-2">
-                  <Camera className="w-3.5 h-3.5" /> Gemini Vision Multimodal Indoor Audit
+                  <Camera className="w-3.5 h-3.5" aria-hidden="true" /> Gemini Vision Multimodal Indoor Audit
                 </div>
-                <h2 className="text-xl font-bold text-slate-900">
+                <h2 id="scanner-heading" className="text-xl font-bold text-slate-900">
                   Room Smog Leakage & Indoor Emission Hotspot Scanner
                 </h2>
                 <p className="text-sm text-slate-600 mt-0.5">
@@ -1479,40 +1565,50 @@ Respond ONLY in valid JSON matching the requested schema.`;
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-col items-start md:items-end gap-1.5">
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp"
+                  aria-label="Upload room or window photo for smog leakage scan (JPEG, PNG, or WebP up to 5MB)"
                   onChange={handleRoomImageUpload}
                   className="hidden"
                 />
                 <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs sm:text-sm shadow-sm transition flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs sm:text-sm shadow-sm transition focus:outline-none focus:ring-2 focus:ring-rose-500 flex items-center gap-2 cursor-pointer"
                 >
-                  <Upload className="w-4 h-4 text-sky-400" />
+                  <Upload className="w-4 h-4 text-sky-400" aria-hidden="true" />
                   Upload Room / Window Photo
                 </button>
+                {uploadError && (
+                  <p role="alert" className="text-xs font-semibold text-rose-600">
+                    {uploadError}
+                  </p>
+                )}
               </div>
             </div>
 
             {/* Scenario Preset Selector Bar */}
-            <div className="px-5 sm:px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider mr-1">
+            <div className="px-5 sm:px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2" role="group" aria-label="Sample household room audit scenarios">
+              <span className="text-xs font-bold text-slate-600 uppercase tracking-wider mr-1">
                 Sample Home Audits:
               </span>
               {ROOM_SCAN_SAMPLES.map((sample) => {
                 const isActive = !uploadedImageUrl && selectedSampleId === sample.id;
                 return (
                   <button
+                    type="button"
                     key={sample.id}
+                    aria-pressed={isActive}
                     onClick={() => {
                       setUploadedImageUrl(null);
+                      setUploadError('');
                       setSelectedSampleId(sample.id);
                       setActiveHotspotId(sample.hotspots[0].id);
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer ${
                       isActive
                         ? 'bg-rose-600 text-white shadow-2xs'
                         : 'bg-white text-slate-700 border border-slate-200 hover:border-rose-300'
@@ -1526,36 +1622,30 @@ Respond ONLY in valid JSON matching the requested schema.`;
 
             {/* Visual Canvas + Diagnostic Findings Split */}
             <div className="p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Left 7 Cols: Interactive Annotated Room Viewport */}
               <div className="lg:col-span-7 space-y-3">
                 <div className="relative rounded-2xl overflow-hidden border-2 border-slate-800 bg-slate-900 aspect-video shadow-inner flex items-center justify-center">
                   {isScanningRoom ? (
-                    <div className="text-center text-white space-y-2 p-6">
-                      <ScanLine className="w-10 h-10 text-sky-400 animate-pulse mx-auto" />
+                    <div role="status" className="text-center text-white space-y-2 p-6">
+                      <ScanLine className="w-10 h-10 text-sky-400 animate-pulse mx-auto" aria-hidden="true" />
                       <p className="text-sm font-bold">Gemini Vision Scanning Perimeter Seals & Aerosol Sources...</p>
                     </div>
                   ) : uploadedImageUrl ? (
                     <img
                       src={uploadedImageUrl}
-                      alt="Uploaded room scan"
+                      alt={`Uploaded indoor scan preview for ${currentRoomScan.title}`}
                       className="w-full h-full object-cover opacity-85"
                     />
                   ) : (
-                    /* Architectural Vector Room Illustration for Sample Scenarios */
                     <div className="w-full h-full relative bg-gradient-to-b from-slate-800 via-slate-850 to-slate-900 p-6 flex flex-col justify-between">
-                      {/* Simulated Smog Haze Outside Window */}
                       <div className="absolute inset-0 opacity-25 bg-[radial-gradient(circle_at_50%_35%,#f59e0b,transparent_65%)]" />
 
                       {selectedSampleId === 'balcony_slider' && (
-                        <svg viewBox="0 0 400 220" className="w-full h-full">
-                          {/* Wall & Floor */}
+                        <svg viewBox="0 0 400 220" role="img" aria-label="Diagram showing smog infiltration through unsealed sliding balcony window gaps" className="w-full h-full">
                           <rect x="0" y="0" width="400" height="175" fill="#1e293b" />
                           <rect x="0" y="175" width="400" height="45" fill="#0f172a" />
-                          {/* Sliding Balcony Glass Door Frame */}
                           <rect x="70" y="20" width="260" height="155" fill="#334155" stroke="#64748b" strokeWidth="3" />
                           <rect x="82" y="30" width="115" height="135" fill="#78350f" fillOpacity="0.45" stroke="#94a3b8" strokeWidth="2" />
                           <rect x="203" y="30" width="115" height="135" fill="#92400e" fillOpacity="0.55" stroke="#94a3b8" strokeWidth="2" />
-                          {/* Smog Ingress Arrows */}
                           <path d="M135 85 L155 85 M148 80 L155 85 L148 90" stroke="#fb7185" strokeWidth="2.5" fill="none" />
                           <path d="M265 168 L285 168 M278 163 L285 168 L278 173" stroke="#fb7185" strokeWidth="2.5" fill="none" />
                           <text x="140" y="102" fill="#fda4af" fontSize="9" fontFamily="monospace">SMOG INFILTRATION</text>
@@ -1563,12 +1653,10 @@ Respond ONLY in valid JSON matching the requested schema.`;
                       )}
 
                       {selectedSampleId === 'puja_incense' && (
-                        <svg viewBox="0 0 400 220" className="w-full h-full">
+                        <svg viewBox="0 0 400 220" role="img" aria-label="Diagram showing high PM2.5 smoke plume from burning incense in an unventilated puja corner" className="w-full h-full">
                           <rect x="0" y="0" width="400" height="220" fill="#1e1b2e" />
-                          {/* Mandir Shelf */}
                           <rect x="115" y="135" width="170" height="14" rx="3" fill="#78350f" />
                           <polygon points="130,135 200,55 270,135" fill="none" stroke="#fbbf24" strokeWidth="2.5" />
-                          {/* Agarbatti & Rising Particulate Plume */}
                           <line x1="180" y1="135" x2="195" y2="112" stroke="#f87171" strokeWidth="2.5" />
                           <path d="M195 108 Q185 88 205 70 T225 32" stroke="#fda4af" strokeWidth="2.5" fill="none" strokeDasharray="4 3" />
                           <circle cx="205" cy="70" r="18" fill="#fb7185" fillOpacity="0.2" />
@@ -1577,14 +1665,11 @@ Respond ONLY in valid JSON matching the requested schema.`;
                       )}
 
                       {selectedSampleId === 'kitchen_tadka' && (
-                        <svg viewBox="0 0 400 220" className="w-full h-full">
+                        <svg viewBox="0 0 400 220" role="img" aria-label="Diagram showing cooking oil aerosol escaping a kitchen stove with weak chimney suction" className="w-full h-full">
                           <rect x="0" y="0" width="400" height="220" fill="#172033" />
-                          {/* Chimney Hood */}
                           <polygon points="135,20 265,20 290,62 110,62" fill="#334155" stroke="#94a3b8" strokeWidth="2" />
-                          {/* Counter & Gas Stove */}
                           <rect x="60" y="155" width="280" height="45" fill="#0f172a" />
                           <rect x="145" y="143" width="110" height="12" fill="#475569" />
-                          {/* Gas Flame & Frying Pan Aerosol */}
                           <ellipse cx="195" cy="136" rx="28" ry="6" fill="#1e293b" stroke="#cbd5e1" strokeWidth="2" />
                           <path d="M185 125 Q195 95 205 125" stroke="#fb923c" strokeWidth="2.5" fill="none" />
                           <path d="M235 115 Q265 95 295 105" stroke="#fda4af" strokeWidth="2.5" fill="none" strokeDasharray="3 3" />
@@ -1594,59 +1679,58 @@ Respond ONLY in valid JSON matching the requested schema.`;
                     </div>
                   )}
 
-                  {/* Interactive Bounding Hotspot Pins */}
                   {!isScanningRoom &&
                     currentRoomScan.hotspots.map((spot, idx) => {
                       const isSelectedSpot = activeHotspot?.id === spot.id;
                       return (
                         <button
+                          type="button"
                           key={spot.id}
                           onClick={() => setActiveHotspotId(spot.id)}
+                          aria-label={`Inspect hotspot ${idx + 1}: ${spot.label}`}
+                          aria-pressed={isSelectedSpot}
                           style={{ left: `${spot.x}%`, top: `${spot.y}%` }}
-                          className={`-translate-x-1/2 -translate-y-1/2 absolute px-2.5 py-1 rounded-full text-xs font-extrabold flex items-center gap-1 shadow-lg transition cursor-pointer ${
+                          className={`-translate-x-1/2 -translate-y-1/2 absolute px-2.5 py-1 rounded-full text-xs font-extrabold flex items-center gap-1 shadow-lg transition focus:outline-none focus:ring-2 focus:ring-white cursor-pointer ${
                             isSelectedSpot
                               ? 'bg-rose-600 text-white ring-4 ring-rose-500/40 scale-110 z-20'
                               : 'bg-slate-950/90 text-rose-300 border border-rose-400 hover:scale-105 z-10'
                           }`}
                         >
-                          <Eye className="w-3 h-3" />
+                          <Eye className="w-3 h-3" aria-hidden="true" />
                           <span>#{idx + 1}</span>
                         </button>
                       );
                     })}
 
-                  {/* Top-Left Vision HUD Overlay */}
                   <div className="absolute top-3 left-3 px-3 py-1.5 rounded-lg bg-slate-950/80 backdrop-blur-md border border-white/15 text-xs text-white flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" aria-hidden="true" />
                     <span className="font-semibold">{currentRoomScan.title}</span>
                   </div>
                 </div>
 
-                {/* Before vs After Room PM2.5 Impact Strip */}
                 <div className="grid grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
                   <div>
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase">Current Room PM2.5</span>
+                    <span className="text-[11px] font-semibold text-slate-600 uppercase">Current Room PM2.5</span>
                     <div className="text-lg font-extrabold text-rose-600">
                       {currentRoomScan.estimatedRoomPm25Before} µg/m³
                     </div>
                   </div>
                   <div>
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase">Post-Fix PM2.5</span>
+                    <span className="text-[11px] font-semibold text-slate-600 uppercase">Post-Fix PM2.5</span>
                     <div className="text-lg font-extrabold text-emerald-600">
                       {currentRoomScan.estimatedRoomPm25After} µg/m³ (-{currentRoomScan.dropPct}%)
                     </div>
                   </div>
                   <div>
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase">Est. Fix Cost</span>
+                    <span className="text-[11px] font-semibold text-slate-600 uppercase">Est. Fix Cost</span>
                     <div className="text-lg font-extrabold text-slate-900">{currentRoomScan.totalCostInr}</div>
                   </div>
                 </div>
               </div>
 
-              {/* Right 5 Cols: Detected Hotspots & Low-Cost Fix Checklist */}
               <div className="lg:col-span-5 flex flex-col justify-between space-y-4">
                 <div className="space-y-3">
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
                     Detected Leakage & Emission Hotspots ({currentRoomScan.hotspots.length})
                   </div>
 
@@ -1655,8 +1739,16 @@ Respond ONLY in valid JSON matching the requested schema.`;
                     return (
                       <div
                         key={spot.id}
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setActiveHotspotId(spot.id)}
-                        className={`p-4 rounded-xl border transition cursor-pointer ${
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveHotspotId(spot.id);
+                          }
+                        }}
+                        className={`p-4 rounded-xl border transition focus:outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer ${
                           isSelectedSpot
                             ? 'bg-rose-50/70 border-rose-400 shadow-2xs'
                             : 'bg-white border-slate-200 hover:border-slate-300'
@@ -1672,7 +1764,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
                         </div>
                         <p className="text-xs text-slate-600 leading-relaxed">{spot.detail}</p>
                         <div className="mt-2.5 pt-2.5 border-t border-slate-200/70 text-xs font-semibold text-emerald-800 flex items-start gap-1.5">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
                           <span>Actionable Fix: {spot.fix}</span>
                         </div>
                       </div>
@@ -1688,44 +1780,50 @@ Respond ONLY in valid JSON matching the requested schema.`;
         {/* TAB 3: BILINGUAL RWA WHATSAPP NOTICE & COMMUNITY MULTIPLIER       */}
         {/* ================================================================= */}
         {activeTab === 'rwa' && (
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left 6 Cols: RWA Notice Customizer + WhatsApp Preview */}
+          <section aria-labelledby="rwa-heading" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-6 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-5">
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full mb-1.5">
-                  <MessageSquareShare className="w-3.5 h-3.5" /> Community Mobilization Tool
+                  <MessageSquareShare className="w-3.5 h-3.5" aria-hidden="true" /> Community Mobilization Tool
                 </div>
-                <h2 className="text-xl font-bold text-slate-900">
+                <h2 id="rwa-heading" className="text-xl font-bold text-slate-900">
                   Bilingual RWA WhatsApp Smog Alert Generator
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-500">
+                <p className="text-xs sm:text-sm text-slate-600">
                   Auto-calibrated for <strong>{activeCity.name}</strong> ({activeCity.grapStage}). Copy & share in your apartment WhatsApp group.
                 </p>
               </div>
 
-              {/* Society Name & Language Toggle */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Apartment / RWA Name</label>
+                  <label htmlFor="rwa-society-input" className="block text-xs font-bold text-slate-700 mb-1">
+                    Apartment / RWA Name
+                  </label>
                   <input
+                    id="rwa-society-input"
                     type="text"
+                    maxLength={80}
                     value={rwaSocietyName}
                     onChange={(e) => setRwaSocietyName(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Notice Language</label>
-                  <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                  <span id="notice-lang-label" className="block text-xs font-bold text-slate-700 mb-1">
+                    Notice Language
+                  </span>
+                  <div role="group" aria-labelledby="notice-lang-label" className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
                     {[
                       { id: 'bilingual', label: 'Hin + Eng' },
                       { id: 'hindi', label: 'हिंदी' },
                       { id: 'english', label: 'English' }
                     ].map((lang) => (
                       <button
+                        type="button"
                         key={lang.id}
+                        aria-pressed={rwaLanguage === lang.id}
                         onClick={() => setRwaLanguage(lang.id)}
-                        className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        className={`py-1.5 rounded-lg text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer ${
                           rwaLanguage === lang.id
                             ? 'bg-white text-emerald-700 shadow-2xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -1738,19 +1836,20 @@ Respond ONLY in valid JSON matching the requested schema.`;
                 </div>
               </div>
 
-              {/* Toggleable RWA Directives */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-2">
+                <span id="rwa-directives-label" className="block text-xs font-bold text-slate-700 mb-2">
                   Select Society Directives to Include:
-                </label>
-                <div className="flex flex-wrap gap-2">
+                </span>
+                <div role="group" aria-labelledby="rwa-directives-label" className="flex flex-wrap gap-2">
                   {RWA_TRIGGERS.map((trig) => {
                     const active = selectedRwaTriggers.includes(trig.id);
                     return (
                       <button
+                        type="button"
                         key={trig.id}
+                        aria-pressed={active}
                         onClick={() => toggleRwaTrigger(trig.id)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer ${
                           active
                             ? 'bg-emerald-600 text-white border-emerald-600'
                             : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-300'
@@ -1764,29 +1863,31 @@ Respond ONLY in valid JSON matching the requested schema.`;
                 </div>
               </div>
 
-              {/* WhatsApp Mobile Message Card */}
               <div className="rounded-2xl bg-[#efeae2] p-4 border border-slate-300 shadow-inner">
-                <div className="bg-[#dcf8c6] text-slate-900 rounded-xl p-4 shadow-2xs border border-emerald-200/80 whitespace-pre-line text-xs sm:text-sm leading-relaxed font-sans">
+                <div
+                  aria-label="Generated WhatsApp RWA Notice Preview"
+                  className="bg-[#dcf8c6] text-slate-900 rounded-xl p-4 shadow-2xs border border-emerald-200/80 whitespace-pre-line text-xs sm:text-sm leading-relaxed font-sans"
+                >
                   {generatedRwaNotice}
                 </div>
                 <div className="mt-3 flex justify-end">
                   <button
+                    type="button"
                     onClick={handleCopyRwaNotice}
-                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-sm transition flex items-center gap-2 cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-sm transition focus:outline-none focus:ring-2 focus:ring-emerald-500 flex items-center gap-2 cursor-pointer"
                   >
-                    {copiedNotice ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    {copiedNotice ? <Check className="w-4 h-4" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
                     {copiedNotice ? 'Copied for WhatsApp!' : 'Copy Notice for WhatsApp'}
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* Right 6 Cols: Neighborhood / RWA Scale Multiplier */}
             <div className="lg:col-span-6 bg-gradient-to-br from-emerald-950 via-teal-950 to-slate-950 text-white rounded-2xl shadow-sm p-5 sm:p-6 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 uppercase tracking-wider">
-                    <Building2 className="w-4 h-4" /> Neighborhood / RWA Collective Impact
+                    <Building2 className="w-4 h-4" aria-hidden="true" /> Neighborhood / RWA Collective Impact
                   </span>
                   <span className="px-3 py-1 rounded-full bg-white/15 text-xs font-extrabold">
                     {communityScale} Households
@@ -1800,12 +1901,17 @@ Respond ONLY in valid JSON matching the requested schema.`;
                 </p>
 
                 <div className="mt-6 bg-white/10 p-4 rounded-xl border border-white/15">
+                  <label htmlFor="community-scale-slider" className="sr-only">
+                    Number of colony households for community impact simulation
+                  </label>
                   <input
+                    id="community-scale-slider"
                     type="range"
                     min="25"
                     max="1000"
                     step="25"
                     value={communityScale}
+                    aria-label="Number of colony households for community impact simulation"
                     onChange={(e) => setCommunityScale(Number(e.target.value))}
                     className="w-full accent-emerald-400 cursor-pointer"
                   />
@@ -1845,33 +1951,33 @@ Respond ONLY in valid JSON matching the requested schema.`;
         {/* TAB 4: 24-HOUR WINTER THERMAL INVERSION & VENTILATION TIMELINE    */}
         {/* ================================================================= */}
         {activeTab === 'timeline' && (
-          <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
+          <section aria-labelledby="timeline-heading" className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-5">
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-full mb-1.5">
-                  <Activity className="w-3.5 h-3.5" /> Diurnal Boundary Layer & Ventilation Planner
+                  <Activity className="w-3.5 h-3.5" aria-hidden="true" /> Diurnal Boundary Layer & Ventilation Planner
                 </div>
-                <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                <h2 id="timeline-heading" className="text-lg sm:text-xl font-bold text-slate-900">
                   24-Hour Smog Curve & Safe Window-Opening Schedule ({activeCity.name})
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-500">
+                <p className="text-xs sm:text-sm text-slate-600">
                   Click any hour bar below to inspect winter inversion trapping vs. midday solar dispersion windows.
                 </p>
               </div>
 
               <div className="flex items-center gap-4 text-xs">
-                <span className="flex items-center gap-1.5 text-slate-600">
-                  <span className="w-3 h-3 rounded-xs bg-rose-500 inline-block" /> Inversion Trap (Seal Windows)
+                <span className="flex items-center gap-1.5 text-slate-700">
+                  <span className="w-3 h-3 rounded-xs bg-rose-500 inline-block" aria-hidden="true" /> Inversion Trap (Seal Windows)
                 </span>
-                <span className="flex items-center gap-1.5 text-slate-600">
-                  <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" /> Dispersion Flush (15m Open)
+                <span className="flex items-center gap-1.5 text-slate-700">
+                  <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" aria-hidden="true" /> Dispersion Flush (15m Open)
                 </span>
               </div>
             </div>
 
             <div className="overflow-x-auto pb-2">
               <div className="min-w-[640px]">
-                <div className="h-48 flex items-end gap-1.5 pt-6 px-2 bg-slate-50 rounded-xl border border-slate-200/80">
+                <div role="group" aria-label="Hourly AQI bar chart selector" className="h-48 flex items-end gap-1.5 pt-6 px-2 bg-slate-50 rounded-xl border border-slate-200/80">
                   {activeCity.hourlyAqi.map((val, hour) => {
                     const isDispersion = hour >= 12 && hour <= 15;
                     const isSelected = selectedHour === hour;
@@ -1884,16 +1990,19 @@ Respond ONLY in valid JSON matching the requested schema.`;
 
                     return (
                       <button
+                        type="button"
                         key={hour}
                         onClick={() => setSelectedHour(hour)}
-                        className={`flex-1 flex flex-col items-center group cursor-pointer focus:outline-none ${
+                        aria-pressed={isSelected}
+                        aria-label={`${hour}:00 hours, Estimated AQI ${val}`}
+                        className={`flex-1 flex flex-col items-center group cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500 rounded-t-md ${
                           isSelected ? 'scale-105' : ''
                         }`}
                         title={`${hour}:00 — Estimated AQI ${val}`}
                       >
                         <span
                           className={`text-[10px] font-bold mb-1 transition ${
-                            isSelected ? 'text-slate-900' : 'text-slate-400 group-hover:text-slate-700'
+                            isSelected ? 'text-slate-900' : 'text-slate-500 group-hover:text-slate-800'
                           }`}
                         >
                           {val}
@@ -1909,7 +2018,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
                   })}
                 </div>
 
-                <div className="flex gap-1.5 px-2 mt-1.5">
+                <div className="flex gap-1.5 px-2 mt-1.5" aria-hidden="true">
                   {activeCity.hourlyAqi.map((_, hour) => (
                     <div
                       key={hour}
@@ -1928,9 +2037,9 @@ Respond ONLY in valid JSON matching the requested schema.`;
               <div className="flex items-start gap-3">
                 <div className="p-2 rounded-lg bg-white border border-slate-200 shrink-0 mt-0.5">
                   {selectedHour >= 6 && selectedHour <= 17 ? (
-                    <Sun className="w-5 h-5 text-amber-500" />
+                    <Sun className="w-5 h-5 text-amber-500" aria-hidden="true" />
                   ) : (
-                    <Moon className="w-5 h-5 text-indigo-600" />
+                    <Moon className="w-5 h-5 text-indigo-600" aria-hidden="true" />
                   )}
                 </div>
                 <div>
@@ -1943,7 +2052,7 @@ Respond ONLY in valid JSON matching the requested schema.`;
                         : selectedHour === 12
                         ? '12:00 PM'
                         : `${selectedHour - 12}:00 PM`}{' '}
-                      • Est. AQI {selectedHourAqi}
+                      - Est. AQI {selectedHourAqi}
                     </span>
                     <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${selectedHourInfo.color}`}>
                       {selectedHourInfo.tag}
@@ -1958,11 +2067,11 @@ Respond ONLY in valid JSON matching the requested schema.`;
       </main>
 
       {/* --- FOOTER --- */}
-      <footer className="border-t border-slate-200 bg-white py-6 mt-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <footer role="contentinfo" className="border-t border-slate-200 bg-white py-6 mt-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
           <div className="flex items-center gap-2">
-            <Sparkle className="w-4 h-4 text-indigo-600" />
-            <span className="font-semibold text-slate-700">VayuMitra AI</span> — Built for Google PromptWar • Empowering cleaner indoor air & lower-emission urban communities.
+            <Sparkle className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+            <span className="font-semibold text-slate-800">VayuMitra AI</span> — Built for Google PromptWar • Empowering cleaner indoor air & lower-emission urban communities.
           </div>
           <div>
             Grounded in CPCB GRAP Stages I–IV, WHO Air Quality Guidelines & Diurnal Boundary-Layer Meteorology.
